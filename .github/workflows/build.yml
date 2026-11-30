@@ -16,6 +16,7 @@ jobs:
           - { name: Windows, os: windows-latest, pv: pluginval_Windows.zip }
           - { name: macOS,   os: macos-latest,   pv: pluginval_macOS.zip }
           - { name: Linux,   os: ubuntu-22.04,   pv: pluginval_Linux.zip }
+          - { name: Windows-ARM64, os: windows-11-arm, pv: '' }   # native build for Windows on ARM PCs; pluginval has no ARM64 build
 
     steps:
       - uses: actions/checkout@v4
@@ -46,6 +47,7 @@ jobs:
           exit $status
 
       - name: pluginval (strictness 10)
+        if: matrix.pv != ''
         shell: bash
         run: |
           curl -sSL -o pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/${{ matrix.pv }}"
