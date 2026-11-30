@@ -1,0 +1,6 @@
+build*/
+.vscode/
+.idea/
+*.user
+.DS_Store
+lowlock_test_results.txt

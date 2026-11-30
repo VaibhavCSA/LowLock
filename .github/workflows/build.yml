@@ -1,0 +1,81 @@
+name: Build & validate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, pv: pluginval_Windows.zip }
+          - { name: macOS,   os: macos-14,       pv: pluginval_macOS.zip }
+          - { name: Linux,   os: ubuntu-22.04,   pv: pluginval_Linux.zip }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libxcomposite-dev libxext-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev xvfb
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build (VST3, CLAP, Standalone, AU on macOS, test harness)
+        run: cmake --build build --config Release --parallel 4
+
+      - name: DSP + processor tests
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux)   xvfb-run -a build/LowLockHarness_artefacts/Release/LowLockHarness --test ;;
+            macOS)   build/LowLockHarness_artefacts/Release/LowLockHarness.app/Contents/MacOS/LowLockHarness --test ;;
+            Windows) build/LowLockHarness_artefacts/Release/LowLockHarness.exe --test ;;
+          esac
+          status=$?
+          cat lowlock_test_results.txt
+          exit $status
+
+      - name: pluginval (strictness 10)
+        shell: bash
+        run: |
+          curl -sSL -o pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/${{ matrix.pv }}"
+          unzip -q pv.zip
+          VST3="build/LowLock_artefacts/Release/VST3/FENIX LowLock.vst3"
+          case "$RUNNER_OS" in
+            Linux)   xvfb-run -a ./pluginval --strictness-level 10 --validate-in-process --validate "$VST3" ;;
+            macOS)   ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --validate "$VST3"
+                     ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --validate "build/LowLock_artefacts/Release/AU/FENIX LowLock.component" ;;
+            Windows) ./pluginval.exe --strictness-level 10 --validate-in-process --validate "$VST3" ;;
+          esac
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp -R "build/LowLock_artefacts/Release/VST3/FENIX LowLock.vst3" dist/
+          cp -R "build/LowLock_artefacts/Release/CLAP/FENIX LowLock.clap" dist/
+          if [ "$RUNNER_OS" == "macOS" ]; then
+            cp -R "build/LowLock_artefacts/Release/AU/FENIX LowLock.component" dist/
+            cp -R "build/LowLock_artefacts/Release/Standalone/FENIX LowLock.app" dist/
+            codesign --force --deep -s - dist/*   # ad-hoc signature so Apple silicon will load it
+          elif [ "$RUNNER_OS" == "Windows" ]; then
+            cp "build/LowLock_artefacts/Release/Standalone/FENIX LowLock.exe" dist/
+          else
+            cp "build/LowLock_artefacts/Release/Standalone/FENIX LowLock" dist/
+          fi
+          cp README.md dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FENIX-LowLock-${{ matrix.name }}
+          path: dist
