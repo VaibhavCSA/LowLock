@@ -116,7 +116,12 @@ void LowLockEditor::paint (Graphics& g)
     const auto mode = proc.engine.getLatencyMode();
     pill (latencyPill, String (lm[(int) mode]) + String::fromUTF8 (" \xc2\xb7 ") + String (lowlock::Engine::latencyMs (mode)) + " ms", false);
     const bool sc = proc.engine.sidechainPresent.load();
-    pill (scPill, sc ? String::fromUTF8 ("SC: KICK \xe2\x97\x8f") : String::fromUTF8 ("SC: NONE \xe2\x97\x8b"), sc);
+    if (sc && misrouted())
+    {
+        g.setColour (Theme::warn); g.drawRoundedRectangle (scPill.toFloat().reduced (0.5f), 14, 1.2f);
+        g.setFont (Theme::label (11.0f)); g.drawText ("SC: = BASS !", scPill, Justification::centred);
+    }
+    else pill (scPill, sc ? String::fromUTF8 ("SC: KICK \xe2\x97\x8f") : String::fromUTF8 ("SC: NONE \xe2\x97\x8b"), sc);
 
     // footer
     auto f = Rectangle<int> (0, 614, getWidth(), 26);
@@ -138,7 +143,7 @@ void LowLockEditor::paint (Graphics& g)
     item ("VIEW", v (ids::lowView) > 0.5f ? "<200 Hz" : "FULL");
     item ("HITS", String (proc.engine.hits.load()));
     g.setColour (Theme::dim);
-    g.drawText ("v0.1.0  FEN!X", f.withTrimmedRight (16), Justification::centredRight);
+    g.drawText ("v" LOWLOCK_VERSION "  FEN!X", f.withTrimmedRight (16), Justification::centredRight);
 }
 
 void LowLockEditor::paintOverChildren (Graphics&) {}
@@ -148,10 +153,16 @@ void LowLockEditor::refresh()
 {
     lowlock::ScopeFrame f;
     if (proc.engine.readScope (f)) frame = f;
-    auto& e = proc.engine;
-    if (overlay) { overlay->frame = frame; overlay->lowView = proc.apvts.getRawParameterValue (ids::lowView)->load() > 0.5f; }
+    auto& e = proc.engine;  // NOLINT
+    if (overlay)
+    {
+        overlay->frame = frame;
+        overlay->lowView = proc.apvts.getRawParameterValue (ids::lowView)->load() > 0.5f;
+        overlay->split = proc.apvts.getRawParameterValue (ids::splitView)->load() > 0.5f;
+        overlay->misrouted = e.sidechainPresent.load() && misrouted();
+    }
     if (curveEd) curveEd->frame = frame;
-    const bool live = e.hits.load() > 0;
+    const bool live = e.hits.load() > 0 && ! frame.freeRun; // no kick right now: don't show stale meters
     if (phaseMatch)
     {
         const float m = e.phaseMatch.load();
@@ -220,7 +231,7 @@ void LowLockEditor::buildPhase()
     {
         const bool low = proc.apvts.getRawParameterValue (ids::lowView)->load() > 0.5f;
         ui::drawHeading (g, String ("KICK / BASS OVERLAY") + (low ? String::fromUTF8 (" \xc2\xb7 <200 Hz") : String()), { 30, 24, 400, 20 });
-        legend (g, { 300, 24, 418, 20 }, { { "KICK", 0 }, { "BASS", 1 }, { "ADDS", 2 }, { "CANCELS", 3 } });
+        legend (g, { 370, 24, 348, 20 }, { { "KICK", 0 }, { "BASS", 1 }, { "ADDS", 2 }, { "CANCELS", 3 } });
         ui::drawHeading (g, String::fromUTF8 ("CLASH MAP \xc2\xb7 4 BEATS"), { 30, 306, 300, 20 });
         ui::drawHeading (g, "ALIGNMENT", { 758, 26, 200, 20 });
         if (proc.engine.getLatencyMode() == lowlock::LatencyMode::Live)
@@ -230,6 +241,8 @@ void LowLockEditor::buildPhase()
         }
     })->toBack();
     overlay = add<ui::OverlayGraph> (p, { 29, 48, 690, 250 });
+    auto* sv = add<ui::ToggleKey> (p, { 300, 20, 62, 26 }, s, ids::splitView, "SPLIT");
+    sv->fontSize = 9.5f;
     add<ui::ClashMap> (p, { 29, 330, 690, 82 }, proc);
     add<ui::HSlider> (p, { 758, 54, 212, 38 }, s, ids::delay, "DELAY", ms);
     add<ui::HSlider> (p, { 758, 104, 212, 38 }, s, ids::phase, "PHASE", deg);
@@ -296,7 +309,7 @@ void LowLockEditor::buildSidechain()
                                    ? "3 bands (120 Hz / 1 kHz), zero-latency split." : "3 bands split at 120 Hz / 1 kHz, linear phase.")
                     : (live ? "SPECTRAL needs NORMAL/SHORT latency: running MULTI." : "Ducks only the frequencies the kick plays.");
         g.drawFittedText (hint, { 758, 190, 214, 44 }, Justification::topLeft, 3);
-        g.drawFittedText ("Drag points. Double-click adds, right-click removes.", { 758, 240, 214, 40 }, Justification::topLeft, 2);
+        g.drawFittedText ("Drag points. Double-click adds, right-click removes.", { 758, 278, 214, 34 }, Justification::topLeft, 2);
     })->toBack();
     curveEd = add<ui::CurveEditor> (p, { 29, 48, 690, 250 }, proc);
     auto* fk = add<ui::Key> (p, { 29, 306, 120, 32 }, "FROM KICK");
@@ -317,6 +330,7 @@ void LowLockEditor::buildSidechain()
     for (auto* k : mk->keys) k->fontSize = 10.0f;
     auto* tk = add<ui::ChoiceKeys> (p, { 758, 132, 212, 40 }, s, ids::trigger, 3);
     for (auto* k : tk->keys) k->fontSize = 10.0f;
+    add<ui::ToggleKey> (p, { 758, 236, 212, 36 }, s, ids::duck, "SIDECHAIN DUCK");
     kickRoom = add<ui::Readout> (p, { 758, 318, 212, 90 });
     kickRoom->title = "KICK ROOM";
     const char* lens[] { "1/16", "1/8", "1/4", "1/2", "1 BAR" };

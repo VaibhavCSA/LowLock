@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 # macOS: universal binary (Apple silicon + Intel), macOS 11+
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
-project(FenixLowLock VERSION 0.1.0 LANGUAGES C CXX)
+project(FenixLowLock VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,7 +49,7 @@ target_sources(LowLock PRIVATE ${LOWLOCK_SOURCES})
 target_include_directories(LowLock PRIVATE Source)
 target_compile_definitions(LowLock PUBLIC
   JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
-  JUCE_DISPLAY_SPLASH_SCREEN=0)
+  JUCE_DISPLAY_SPLASH_SCREEN=0 LOWLOCK_VERSION="${PROJECT_VERSION}")
 target_link_libraries(LowLock PRIVATE
   juce::juce_audio_utils juce::juce_dsp
   PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
@@ -63,7 +63,7 @@ juce_add_gui_app(LowLockHarness PRODUCT_NAME "LowLockHarness")
 target_sources(LowLockHarness PRIVATE ${LOWLOCK_SOURCES} Tests/Harness.cpp)
 target_include_directories(LowLockHarness PRIVATE Source)
 target_compile_definitions(LowLockHarness PRIVATE
-  JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0 LOWLOCK_HARNESS=1)
+  JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0 LOWLOCK_HARNESS=1 LOWLOCK_VERSION="${PROJECT_VERSION}")
 target_link_libraries(LowLockHarness PRIVATE
   juce::juce_audio_utils juce::juce_dsp
   juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

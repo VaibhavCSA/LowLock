@@ -12,6 +12,7 @@ namespace ids
     LL_ID (bassType) LL_ID (bassLevel) LL_ID (tone) LL_ID (mix) LL_ID (bandLow) LL_ID (bandMid) LL_ID (bandHigh)
     LL_ID (subMono) LL_ID (linearPhase) LL_ID (lowView) LL_ID (latency)
     LL_ID (amPhase) LL_ID (amSidechain) LL_ID (amLevel) LL_ID (amType) LL_ID (amSubMono) LL_ID (amFollow)
+    LL_ID (duck) LL_ID (splitView)
     #undef LL_ID
 }
 

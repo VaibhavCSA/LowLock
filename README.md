@@ -28,8 +28,8 @@ Nothing changes until you press AUTO MIX. **FOLLOW** is off by default.
 | Page | What's there |
 |---|---|
 | ALIGN | AUTO MIX ring, status steps, KICK & BASS verdict, PHASE MATCH, SC AMOUNT / BASS LEVEL / BASS TONE / MIX, BASS TYPE keys |
-| PHASE | Kick/bass overlay (light = adds, hatched = cancels), 4-beat clash map, DELAY and PHASE, AUTO ALIGN, FOLLOW, PER HIT, polarity invert, TOGETHER readout, ALIGN BAND, SMOOTH, FOLLOW SPEED |
-| SIDECHAIN | Drawable volume curve over the kick and bass (drag, double-click to add, right-click to remove), FROM KICK, presets, CLASSIC / MULTI / SPECTRAL modes, BEAT / KICK / MIDI triggers, LENGTH, AMOUNT, CURVE, CROSSOVER, ATTACK, LOOKAHEAD, multiband depths, KICK ROOM |
+| PHASE | Kick/bass overlay (light = adds, hatched = cancels only where both are sounding), SPLIT view (kick lane above bass lane, each auto-scaled), bass-only free-run when no kick arrives, 4-beat clash map, DELAY and PHASE, AUTO ALIGN, FOLLOW, PER HIT, polarity invert, TOGETHER readout, ALIGN BAND, SMOOTH, FOLLOW SPEED |
+| SIDECHAIN | SIDECHAIN DUCK on/off (off = no ducking, phase/delay still use the kick), drawable volume curve over the kick and bass (drag, double-click to add, right-click to remove), FROM KICK, presets, CLASSIC / MULTI / SPECTRAL modes, BEAT / KICK / MIDI triggers, LENGTH, AMOUNT, CURVE, CROSSOVER, ATTACK, LOOKAHEAD, multiband depths, KICK ROOM |
 | SETTINGS | What AUTO MIX may change, latency mode (NORMAL 90 ms / SHORT 38 ms / LIVE 0 ms), linear-phase split, low-end view, sub mono, polarity, theme colour |
 
 ## How it works (DSP)
@@ -89,7 +89,13 @@ Plugins end up in `build/LowLock_artefacts/Release/{VST3,AU,CLAP,Standalone}`.
   - Copy `.vst3` to `~/Library/Audio/Plug-Ins/VST3/`, `.component` to `~/Library/Audio/Plug-Ins/Components/`, and `.clap` to `~/Library/Audio/Plug-Ins/CLAP/`.
   - The builds are ad-hoc signed, not notarised. If macOS blocks them, run `xattr -dr com.apple.quarantine <file>`.
 
-## Known limits (v0.1)
+## Troubleshooting
+- **Header shows `SC: = BASS !` and the graph says SIDECHAIN = MAIN INPUT:** the sidechain is getting the bass itself. Route the *kick* insert to the bass insert as "Sidechain to this track".
+- **White bass line is flat / "BASS SILENT UNDER KICK":** your bass isn't playing while the kick plays (e.g. an offbeat bass). Nothing clashes, so there's nothing to align. Leave DELAY and PHASE at 0.
+- **Graph says "NO KICK · BASS ONLY":** no kick has arrived for 1 s. Unmute the kick or check the routing.
+- **Ducking by hand (e.g. with ShaperBox):** turn SIDECHAIN DUCK off and keep LowLock for phase/delay.
+
+## Known limits (v0.2)
 - MULTI uses one curve with a depth per band, not three fully separate curves.
 - SPECTRAL needs NORMAL or SHORT latency mode. In LIVE mode it runs as MULTI.
 - In LIVE mode the bass can only be delayed, not moved earlier.

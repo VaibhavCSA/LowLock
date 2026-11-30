@@ -32,6 +32,7 @@ struct EngineParams
     float bassLevelDb = 0, toneDb = 0, mix = 1;
     std::array<float, 3> bandAmt { 0.9f, 0.4f, 0.1f };
     bool subMono = true, linearPhase = true, lowView = true;
+    bool duck = true;           // master on/off for sidechain ducking (phase/delay still use the kick)
 };
 
 struct TransportInfo
@@ -44,6 +45,7 @@ struct ScopeFrame
 {
     static constexpr int kPoints = 512;
     int len = 0;
+    bool freeRun = false;       // captured without a kick trigger (bass only)
     std::array<float, kPoints> kick {}, bassAligned {}, bassOut {}, gain {};
 };
 
@@ -107,6 +109,7 @@ public:
     std::atomic<float> perHitLag { 0 }, balanceDb { 0 };
     std::atomic<int> hits { 0 };
     std::atomic<bool> sidechainPresent { false };
+    std::atomic<float> scSameAsMain { 0 }; // |correlation| of sidechain vs main input, ~1 = misrouted
     std::atomic<uint32_t> scopeSeq { 0 };
     ScopeFrame scope;           // guarded by scopeSeq (seqlock)
     bool readScope (ScopeFrame& out) const;
@@ -168,6 +171,9 @@ private:
     // scope capture / metrics (output time)
     std::array<int64_t, 8> captureStarts {};
     std::array<int, 8> captureBeat {};
+    bool capFree = false;
+    int64_t lastKickCap = -(int64_t) 1 << 40, lastFreeCap = -(int64_t) 1 << 40;
+    double mrKK = 0, mrBB = 0, mrKB = 0; int mrN = 0;
     int64_t capStart = -1; int capPos = 0, capLen = 0, capDecim = 1, capBeat = 0;
     double mK = 0, mB = 0, mKB = 0, mSum = 0, rK = 0, rB = 0, eOut = 0, eKick = 0, fK = 0, fB = 0, fKB = 0, den = 0, denSum = 0, numSum = 0, mW = 0;
     ScopeFrame capFrame;

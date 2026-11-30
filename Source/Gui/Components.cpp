@@ -363,32 +363,79 @@ void OverlayGraph::paint (Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
     grid (g, r, 8);
-    g.setColour (Colour (0xff3a342e)); g.drawHorizontalLine ((int) r.getCentreY(), r.getX(), r.getRight());
     const int n = jmin (frame.len, ScopeFrame::kPoints) / 2; // show the first ~250 ms
-    if (n < 8) { emptyNote (g, r, "Waiting for kick hits on the sidechain..."); return; }
-    float pk = 1.0e-4f;
-    for (int i = 0; i < n; ++i) pk = jmax (pk, std::abs (frame.kick[(size_t) i]), std::abs (frame.bassAligned[(size_t) i]));
-    const float sc = 1.0f / pk;
-    // fills: light where they add, hatched where they cancel
-    Path hatchClip;
-    for (int i = 0; i < n; ++i)
+    if (n < 8)
     {
-        const float k = frame.kick[(size_t) i] * sc, b = frame.bassAligned[(size_t) i] * sc;
-        const float x = r.getX() + r.getWidth() * i / (float) (n - 1), w = r.getWidth() / (float) (n - 1) + 0.6f;
-        const float yk = r.getCentreY() - k * r.getHeight() * 0.42f, yb = r.getCentreY() - b * r.getHeight() * 0.42f;
-        auto seg = Rectangle<float> (x, jmin (yk, yb), w, std::abs (yk - yb));
-        if (k * b >= 0) { g.setColour (Theme::bone.withAlpha (0.13f)); g.fillRect (seg); }
-        else hatchClip.addRectangle (seg);
+        g.setColour (Colour (0xff3a342e)); g.drawHorizontalLine ((int) r.getCentreY(), r.getX(), r.getRight());
+        emptyNote (g, r, "Waiting for audio...");
+        return;
     }
+    auto peakOf = [n] (const float* d) { float pk = 1.0e-4f; for (int i = 0; i < n; ++i) pk = jmax (pk, std::abs (d[i])); return pk; };
+    const float pkK = peakOf (frame.kick.data()), pkB = peakOf (frame.bassAligned.data());
+    auto tag = [&g] (Rectangle<float> lane, const String& s, Colour c)
     {
-        Graphics::ScopedSaveState s (g);
-        g.reduceClipRegion (hatchClip);
-        g.setColour (Theme::accent.withAlpha (0.10f)); g.fillRect (r);
-        g.setColour (Theme::accent.withAlpha (0.7f));
-        for (float x = r.getX() - r.getHeight(); x < r.getRight(); x += 6) g.drawLine (x, r.getBottom(), x + r.getHeight(), r.getY(), 1.4f);
+        g.setFont (Theme::label (10.0f)); g.setColour (c.withAlpha (0.8f));
+        g.drawText (s, lane.reduced (8, 4).toNearestInt(), Justification::topRight);
+    };
+
+    if (frame.freeRun)
+    {   // no kick trigger: show the bass alone so the graph never looks dead
+        g.setColour (Colour (0xff3a342e)); g.drawHorizontalLine ((int) r.getCentreY(), r.getX(), r.getRight());
+        g.setColour (Theme::bone.withAlpha (0.85f));
+        g.strokePath (wavePath (frame.bassAligned.data(), n, r, 1.0f / pkB), PathStrokeType (2.0f));
+        tag (r, String::fromUTF8 ("NO KICK \xc2\xb7 BASS ONLY"), Theme::dim);
     }
-    g.setColour (Theme::bone); g.strokePath (wavePath (frame.bassAligned.data(), n, r, sc), PathStrokeType (2.0f));
-    g.setColour (Theme::accent); g.strokePath (wavePath (frame.kick.data(), n, r, sc), PathStrokeType (2.2f));
+    else if (split)
+    {   // two lanes, each scaled to its own peak, so a quiet bass is still readable
+        auto top = r.withHeight (r.getHeight() * 0.5f), bot = top.withY (top.getBottom());
+        g.setColour (Colour (0xff3a342e));
+        g.drawHorizontalLine ((int) top.getCentreY(), r.getX(), r.getRight());
+        g.drawHorizontalLine ((int) bot.getCentreY(), r.getX(), r.getRight());
+        g.setColour (Theme::line); g.drawHorizontalLine ((int) top.getBottom(), r.getX(), r.getRight());
+        g.setColour (Theme::accent); g.strokePath (wavePath (frame.kick.data(), n, top, 1.0f / pkK), PathStrokeType (2.0f));
+        g.setColour (Theme::bone);   g.strokePath (wavePath (frame.bassAligned.data(), n, bot, 1.0f / pkB), PathStrokeType (2.0f));
+        tag (top, "KICK", Theme::accent);
+        tag (bot, "BASS  x" + String (pkK / pkB, pkK / pkB < 10 ? 1 : 0), Theme::bone);
+    }
+    else
+    {
+        g.setColour (Colour (0xff3a342e)); g.drawHorizontalLine ((int) r.getCentreY(), r.getX(), r.getRight());
+        const float sc = 1.0f / jmax (pkK, pkB);
+        // only shade where BOTH are actually sounding: a near-silent bass is not "cancelling"
+        const float thr = 0.06f;
+        Path hatchClip;
+        for (int i = 0; i < n; ++i)
+        {
+            const float k = frame.kick[(size_t) i] * sc, b = frame.bassAligned[(size_t) i] * sc;
+            if (std::abs (k) < thr || std::abs (b) < thr) continue;
+            const float x = r.getX() + r.getWidth() * i / (float) (n - 1), w = r.getWidth() / (float) (n - 1) + 0.6f;
+            const float yk = r.getCentreY() - k * r.getHeight() * 0.42f, yb = r.getCentreY() - b * r.getHeight() * 0.42f;
+            auto seg = Rectangle<float> (x, jmin (yk, yb), w, std::abs (yk - yb));
+            if (k * b >= 0) { g.setColour (Theme::bone.withAlpha (0.13f)); g.fillRect (seg); }
+            else hatchClip.addRectangle (seg);
+        }
+        {
+            Graphics::ScopedSaveState s (g);
+            g.reduceClipRegion (hatchClip);
+            g.setColour (Theme::accent.withAlpha (0.10f)); g.fillRect (r);
+            g.setColour (Theme::accent.withAlpha (0.7f));
+            for (float x = r.getX() - r.getHeight(); x < r.getRight(); x += 6) g.drawLine (x, r.getBottom(), x + r.getHeight(), r.getY(), 1.4f);
+        }
+        // kick underneath, bass on top: if they coincide the white line stays visible
+        g.setColour (Theme::accent); g.strokePath (wavePath (frame.kick.data(), n, r, sc), PathStrokeType (2.6f));
+        g.setColour (Theme::bone);   g.strokePath (wavePath (frame.bassAligned.data(), n, r, sc), PathStrokeType (1.6f));
+        if (pkB < 0.03f * pkK) tag (r, "BASS SILENT UNDER KICK", Theme::dim);
+    }
+
+    if (misrouted)
+    {
+        auto banner = r.withSizeKeepingCentre (jmin (r.getWidth() - 40, 560.0f), 46);
+        g.setColour (Colour (0xf0181513)); g.fillRoundedRectangle (banner, 8);
+        g.setColour (Theme::warn); g.drawRoundedRectangle (banner.reduced (0.5f), 8, 1.4f);
+        g.setFont (Theme::label (11.5f));
+        g.drawFittedText (String::fromUTF8 ("SIDECHAIN = MAIN INPUT \xe2\x80\x94 route the KICK to the sidechain"),
+                          banner.reduced (12, 4).toNearestInt(), Justification::centred, 2);
+    }
 }
 
 void ClashMap::paint (Graphics& g)

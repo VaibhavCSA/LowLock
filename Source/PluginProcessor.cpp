@@ -26,6 +26,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LowLockProcessor::createLayo
     pc (ids::mode, "Sidechain Mode", { "CLASSIC", "MULTI", "SPECTRAL" }, 0);
     pc (ids::trigger, "Trigger", { "BEAT", "KICK", "MIDI" }, 1);
     pc (ids::length, "Length", { "1/16", "1/8", "1/4", "1/2", "1 BAR" }, 2);
+    pb (ids::duck, "Sidechain Duck", true);
     pf (ids::amount, "Sidechain Amount", NR (0.0f, 100.0f, 0.1f), 70.0f, "%");
     pf (ids::curve, "Curve", NR (-1.0f, 1.0f, 0.01f), 0.0f, "");
     pf (ids::crossover, "Crossover", NR (40.0f, 400.0f, 1.0f, 0.5f), 140.0f, "Hz");
@@ -41,6 +42,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LowLockProcessor::createLayo
     pb (ids::subMono, "Sub Mono", true);
     pb (ids::linearPhase, "Linear Phase Split", true);
     pb (ids::lowView, "Low-End View", true);
+    pb (ids::splitView, "Split View", false);
     pc (ids::latency, "Latency Mode", { "NORMAL", "SHORT", "LIVE" }, 0);
     pb (ids::amPhase, "AutoMix: Phase", true);
     pb (ids::amSidechain, "AutoMix: Sidechain", true);
@@ -124,6 +126,7 @@ EngineParams LowLockProcessor::readParams() const
     p.bassLevelDb = v (ids::bassLevel); p.toneDb = v (ids::tone); p.mix = v (ids::mix) / 100.0f;
     p.bandAmt = { v (ids::bandLow) / 100.0f, v (ids::bandMid) / 100.0f, v (ids::bandHigh) / 100.0f };
     p.subMono = v (ids::subMono) > 0.5f; p.linearPhase = v (ids::linearPhase) > 0.5f; p.lowView = v (ids::lowView) > 0.5f;
+    p.duck = v (ids::duck) > 0.5f;
     return p;
 }
 
@@ -314,6 +317,7 @@ void LowLockProcessor::applyPendingResults()
             if (on (ids::amSidechain) && r.type != BassType::Eight08)
             {
                 setCurve (r.curve);
+                setParam (ids::duck, 1.0f);
                 setParam (ids::amount, r.amount * 100.0f);
                 setParam (ids::bandLow, r.bandLow * 100.0f);
                 setParam (ids::bandMid, r.bandMid * 100.0f);

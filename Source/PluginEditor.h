@@ -27,6 +27,7 @@ private:
     void buildSidechain();
     void buildSettings();
     void curveFromLastKick();
+    bool misrouted() const { return proc.engine.scSameAsMain.load() > 0.95f; }
 
     LowLockProcessor& proc;
     ui::LnF lnf;

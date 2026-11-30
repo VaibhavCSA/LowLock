@@ -160,7 +160,9 @@ void Engine::reset()
     for (auto& p : pendEval) p.evalAt = -1;
     for (auto& p : pendApply) p.at = -1;
     for (auto& s : captureStarts) s = -1;
-    capStart = -1; lastBeatIndex = -1;
+    capStart = -1; lastBeatIndex = -1; capFree = false;
+    lastKickCap = lastFreeCap = -((int64_t) 1 << 40);
+    mrKK = mrBB = mrKB = 0; mrN = 0; scSameAsMain = 0;
     smDelay = 0; smLevel = 1; smMix = 1;
 }
 
@@ -281,7 +283,7 @@ void Engine::process (float* const* bass, int numCh, const float* const* kick, i
     const float dC = (float) std::exp (-1.0 / (0.03 * fs));
     const float targetDelay = (float) std::clamp ((double) p.delayMs * fs / 1000.0, -maxAdv, maxDel);
     const float targetLevel = juce::Decibels::decibelsToGain (p.bassLevelDb);
-    const float amt = p.bassType == BassType::Eight08 ? 0.0f : p.amount;
+    const float amt = (! p.duck || p.bassType == BassType::Eight08) ? 0.0f : p.amount;
     const float attC = (float) std::exp (-1.0 / (std::max (0.1f, p.attackMs) * 0.001 * fs));
     const float relC = (float) std::exp (-1.0 / (0.001 * fs));
     const float specRel = (float) std::exp (-(double) stft.getLatency() / 4.0 / (0.06 * fs));
@@ -308,6 +310,20 @@ void Engine::process (float* const* bass, int numCh, const float* const* kick, i
         float bassM = 0;
         for (int c = 0; c < numCh; ++c) bassM += bass[c][i];
         bassM /= (float) std::max (1, numCh);
+
+        // ---- misrouting check: is the sidechain just a copy of the main input?
+        mrKK += (double) kickM * kickM; mrBB += (double) bassM * bassM; mrKB += (double) kickM * bassM;
+        if (++mrN >= (int) (0.25 * fs))
+        {
+            const double floor = 1.0e-6 * mrN;     // ~ -60 dBFS RMS
+            if (mrKK > floor && mrBB > floor)
+            {
+                const double cMr = std::abs (mrKB) / std::sqrt (mrKK * mrBB);
+                scSameAsMain.store ((float) (0.5 * scSameAsMain.load() + 0.5 * cMr));
+            }
+            else scSameAsMain.store (0.5f * scSameAsMain.load());
+            mrKK = mrBB = mrKB = 0; mrN = 0;
+        }
 
         // ---- kick onset detection (input time)
         const float env = kickEnv.process (kickTrigLP.process (kickM));
@@ -444,9 +460,14 @@ void Engine::process (float* const* bass, int numCh, const float* const* kick, i
             for (size_t s = 0; s < captureStarts.size(); ++s)
                 if (captureStarts[s] >= 0 && captureStarts[s] <= t)
                 {
-                    if (t - captureStarts[s] <= 2) { capStart = t; capPos = 0; capBeat = captureBeat[s]; capLen = capLenNow; mK = mB = mKB = rK = rB = 0; eOut = eKick = 0; fK = fB = fKB = 0; den = denSum = numSum = mW = 0; }
+                    if (t - captureStarts[s] <= 2) { capStart = t; capFree = false; lastKickCap = t; capPos = 0; capBeat = captureBeat[s]; capLen = capLenNow; mK = mB = mKB = rK = rB = 0; eOut = eKick = 0; fK = fB = fKB = 0; den = denSum = numSum = mW = 0; }
                     captureStarts[s] = -1;
                 }
+            // no kick for 1 s: keep the graph alive with a bass-only capture (no metrics)
+            if (capStart < 0 && t - lastKickCap > (int64_t) fs && t - lastFreeCap > (int64_t) capLenNow + (int64_t) (0.1 * fs))
+            {
+                capStart = t; capFree = true; lastFreeCap = t; capPos = 0; capLen = capLenNow;
+            }
         }
         if (capStart >= 0)
         {
@@ -474,7 +495,8 @@ void Engine::process (float* const* bass, int numCh, const float* const* kick, i
             if (++capPos >= capLen)
             {
                 capFrame.len = std::min (ScopeFrame::kPoints, capLen / capDecim);
-                if (mK > 1e-9 && mB > 1e-9 && den > 0)
+                capFrame.freeRun = capFree;
+                if (! capFree && mK > 1e-9 && mB > 1e-9 && den > 0)
                 {
                     const double corr = mW / den;
                     const double tog = 10 * std::log10 (std::max (1e-9, mK + mB + 2 * mKB) / (mK + mB));
@@ -485,12 +507,12 @@ void Engine::process (float* const* bass, int numCh, const float* const* kick, i
                     upd (sumPct, sum * 100.0);
                     upd (clash[capBeat], (1.0 - sum) * 100.0);
                 }
-                if (rK > 1e-9)
+                if (! capFree && rK > 1e-9)
                 {
                     const double room = 10 * std::log10 (rK / std::max (1e-12, rB));
                     kickRoomDb.store ((float) (0.6 * kickRoomDb.load() + 0.4 * std::clamp (room, -30.0, 40.0)));
                 }
-                if (eKick > 1e-9 && eOut > 1e-12)
+                if (! capFree && eKick > 1e-9 && eOut > 1e-12)
                     balanceDb.store ((float) (0.6 * balanceDb.load() + 0.4 * 10 * std::log10 (eOut / eKick)));
                 scopeSeq.fetch_add (1, std::memory_order_acq_rel);
                 scope = capFrame;

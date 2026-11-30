@@ -171,6 +171,8 @@ public:
     void paint (juce::Graphics& g) override;
     lowlock::ScopeFrame frame;
     bool lowView = true;
+    bool split = false;      // kick lane on top, bass lane below, each auto-scaled
+    bool misrouted = false;  // sidechain is a copy of the main input
 };
 
 class ClashMap : public juce::Component

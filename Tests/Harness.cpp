@@ -307,6 +307,46 @@ void runTests()
         const float d = p2.apvts.getRawParameterValue (ids::delay)->load();
         check (std::abs (d - 1.5f) < 0.01f && p2.getCurve().n == c.n, "State save / restore (params + curve)", "delay " + juce::String (d, 2) + " ms, curve pts " + juce::String (p2.getCurve().n));
     }
+    // 15. v0.2: misrouting detector (sidechain == main input) vs a real kick
+    {
+        const int n = (int) (2 * fs);
+        auto k = makeKicks (fs, n, 125);
+        auto x = sine (fs, n, 45, 0.5);
+        Engine e1; e1.prepare (fs, 256, LatencyMode::Normal);
+        runEngine (e1, { x, x }, &x, neutral());               // sidechain fed the bass itself
+        Engine e2; e2.prepare (fs, 256, LatencyMode::Normal);
+        runEngine (e2, { x, x }, &k, neutral());               // proper kick
+        const float same = e1.scSameAsMain.load(), real = e2.scSameAsMain.load();
+        check (same > 0.95f && real < 0.5f, "Misrouting detector (sidechain = bass vs real kick)",
+               "copy " + juce::String (same, 3) + ", real kick " + juce::String (real, 3) + " (warn above 0.95)");
+    }
+    // 16. v0.2: graph free-runs with no kick and leaves the meters alone
+    {
+        const int n = (int) (2.5 * fs);
+        auto x = sine (fs, n, 45, 0.5);
+        Engine e; e.prepare (fs, 256, LatencyMode::Normal);
+        runEngine (e, { x, x }, nullptr, neutral());
+        ScopeFrame f; const bool got = e.readScope (f);
+        float pk = 0; for (int i = 0; i < f.len; ++i) pk = std::max (pk, std::abs (f.bassAligned[(size_t) i]));
+        check (got && f.freeRun && f.len > 100 && pk > 0.1f && e.hits.load() == 0 && e.phaseMatch.load() == 0.0f,
+               "Graph free-runs without a kick (bass only, no fake metrics)",
+               juce::String (got ? "frame" : "no frame") + ", freeRun " + juce::String ((int) f.freeRun) + ", bass peak " + juce::String (pk, 2)
+               + ", phase match " + juce::String (e.phaseMatch.load(), 1));
+    }
+    // 17. v0.2: DUCK off = no ducking even at 100% amount (bit-transparent apart from latency)
+    {
+        const int n = (int) (2 * fs);
+        auto k = makeKicks (fs, n, 120);
+        auto x = sine (fs, n, 45, 0.5);
+        Engine e; e.prepare (fs, 256, LatencyMode::Normal);
+        auto p = neutral(); p.amount = 1; p.duck = false; p.mode = ScMode::Classic; p.crossoverHz = 400;
+        auto y = runEngine (e, { x, x }, &k, p);
+        const int L = e.getLatencySamples();
+        double err = 0, ref = 0;
+        for (int i = L + (int) (0.2 * fs); i < n; ++i) { const double d = y[0][(size_t) i] - x[(size_t) (i - L)]; err += d * d; ref += (double) x[(size_t) (i - L)] * x[(size_t) (i - L)]; }
+        const double nullDb = 10 * std::log10 (std::max (1e-30, err / ref));
+        check (nullDb < -90, "DUCK off: 100% amount leaves bass untouched", "difference " + juce::String (nullDb, 1) + " dB");
+    }
     const auto summary = juce::String (passes) + " passed, " + juce::String (failures) + " failed";
     report << "\n" << summary << "\n";
     std::printf ("\n%s\n", summary.toRawUTF8());
@@ -321,7 +361,7 @@ class HarnessApp : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override { return "LowLockHarness"; }
-    const juce::String getApplicationVersion() override { return "0.1"; }
+    const juce::String getApplicationVersion() override { return LOWLOCK_VERSION; }
     void initialise (const juce::String& cmd) override
     {
         if (cmd.contains ("--test")) { runTests(); setApplicationReturnValue (failures); quit(); return; }
@@ -346,7 +386,7 @@ void renderSnapshots (const juce::File& dir)
     proc.enableAllBuses();
     proc.setRateAndBufferSizeDetails (fs, block);
     proc.prepareToPlay (fs, block);
-    const int n = (int) (20 * fs);
+    const int n = (int) (28 * fs);
     auto kick = makeKicks (fs, n, 126);
     const int per = (int) (60.0 / 126 * fs);
     std::vector<float> bass ((size_t) n, 0.0f);
@@ -362,13 +402,29 @@ void renderSnapshots (const juce::File& dir)
     }
     int pos = 0;
     juce::MidiBuffer midi;
+    // offbeat bass: notes only between kicks (what a typical techno offbeat bass looks like under the kick)
+    std::vector<float> offbeat ((size_t) n, 0.0f);
+    for (int i = 0; i < n; ++i)
+    {
+        const int t = i % per;
+        const float env = (t > per / 2 && t < (int) (per * 0.9)) ? 1.0f : 0.0f;
+        offbeat[(size_t) i] = (float) (0.5 * env * std::sin (2 * kPi * 50.0 * i / fs));
+    }
+    int feedMode = 0; // 0 normal, 1 sidechain = bass (misrouted), 2 no kick, 3 offbeat bass
     auto feed = [&] (double seconds)
     {
         const int end = std::min (n, pos + (int) (seconds * fs));
         juce::AudioBuffer<float> buf (4, block);
         for (; pos + block <= end; pos += block)
         {
-            for (int c = 0; c < 2; ++c) { buf.copyFrom (c, 0, bass.data() + pos, block); buf.copyFrom (c + 2, 0, kick.data() + pos, block); }
+            const float* bsrc = feedMode == 3 ? offbeat.data() : bass.data();
+            for (int c = 0; c < 2; ++c)
+            {
+                buf.copyFrom (c, 0, bsrc + pos, block);
+                if (feedMode == 1) buf.copyFrom (c + 2, 0, bsrc + pos, block);
+                else if (feedMode == 2) buf.clear (c + 2, 0, block);
+                else buf.copyFrom (c + 2, 0, kick.data() + pos, block);
+            }
             proc.processBlock (buf, midi);
             if ((pos / block) % 8 == 0) juce::Thread::sleep (1);
         }
@@ -407,6 +463,20 @@ void renderSnapshots (const juce::File& dir)
     feed (1.0);
     snap (ed, 2, "4_sidechain.png");
     snap (ed, 3, "5_settings.png");
+    // ---- v0.2 views
+    proc.apvts.getParameter (ids::splitView)->setValueNotifyingHost (1.0f);
+    feed (0.6);
+    snap (ed, 1, "6_phase_split_view.png");
+    proc.apvts.getParameter (ids::splitView)->setValueNotifyingHost (0.0f);
+    proc.apvts.getParameter (ids::delay)->setValueNotifyingHost (proc.apvts.getParameter (ids::delay)->convertTo0to1 (0.0f));
+    proc.apvts.getParameter (ids::phase)->setValueNotifyingHost (proc.apvts.getParameter (ids::phase)->convertTo0to1 (0.0f));
+    feedMode = 3; feed (1.5);
+    snap (ed, 1, "7_offbeat_bass_silent_under_kick.png");
+    feedMode = 2; feed (2.0);
+    snap (ed, 1, "8_no_kick_free_running.png");
+    feedMode = 1; feed (1.5);
+    snap (ed, 1, "9_misrouted_warning.png");
+    std::printf ("misroute corr %.3f\n", proc.engine.scSameAsMain.load());
     std::printf ("meters: match %.0f%%, together %.1f dB, room %.1f dB, balance %.1f dB, hits %d, bpm %.1f\n",
                  proc.engine.phaseMatch.load(), proc.engine.togetherDb.load(), proc.engine.kickRoomDb.load(),
                  proc.engine.balanceDb.load(), proc.engine.hits.load(), proc.engine.bpm.load());
