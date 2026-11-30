@@ -14,7 +14,7 @@ jobs:
       matrix:
         include:
           - { name: Windows, os: windows-latest, pv: pluginval_Windows.zip }
-          - { name: macOS,   os: macos-14,       pv: pluginval_macOS.zip }
+          - { name: macOS,   os: macos-latest,   pv: pluginval_macOS.zip }
           - { name: Linux,   os: ubuntu-22.04,   pv: pluginval_Linux.zip }
 
     steps:
