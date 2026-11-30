@@ -56,7 +56,11 @@ jobs:
           case "$RUNNER_OS" in
             Linux)   xvfb-run -a ./pluginval --strictness-level 10 --validate-in-process --validate "$VST3" ;;
             macOS)   ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --validate "$VST3"
-                     ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --validate "build/LowLock_artefacts/Release/AU/FENIX LowLock.component" ;;
+                     AU_DIR="$HOME/Library/Audio/Plug-Ins/Components"
+                     mkdir -p "$AU_DIR"
+                     cp -R "build/LowLock_artefacts/Release/AU/FENIX LowLock.component" "$AU_DIR/"
+                     killall -9 AudioComponentRegistrar || true
+                     ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --validate "$AU_DIR/FENIX LowLock.component" ;;
             Windows) ./pluginval.exe --strictness-level 10 --validate-in-process --validate "$VST3" ;;
           esac
 
